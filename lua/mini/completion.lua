@@ -305,9 +305,10 @@ MiniCompletion.config = {
   -- Configuration for action windows:
   -- - `height` and `width` are maximum dimensions.
   -- - `border` defines border (as in `nvim_open_win()`; default "single").
+  -- - `disable` disable info/signature window
   window = {
-    info = { height = 25, width = 80, border = nil },
-    signature = { height = 25, width = 80, border = nil },
+    info = { height = 1, width = 80, border = nil, disable = false },
+    signature = { height = 25, width = 80, border = nil, disable = false },
   },
 
   -- Way of how module does LSP completion
@@ -389,7 +390,7 @@ end
 MiniCompletion.scroll = function(direction)
   if not (direction == 'down' or direction == 'up') then H.error('`direction` should be one of "up" or "down"') end
   local win_id = H.is_valid_win(H.info.win_id) and H.info.win_id
-    or (H.is_valid_win(H.signature.win_id) and H.signature.win_id or nil)
+      or (H.is_valid_win(H.signature.win_id) and H.signature.win_id or nil)
   if win_id == nil then return false end
 
   -- Schedule execution as scrolling is not allowed in expression mappings
@@ -472,7 +473,8 @@ MiniCompletion.completefunc_lsp = function(findstart, base)
     end)
 
     -- Process items
-    local process_items = H.get_config().lsp_completion.process_items or MiniCompletion.default_process_items
+    local process_items = H.get_config().lsp_completion.process_items or MiniCompletion
+        .default_process_items
     all_items = process_items(all_items, base)
     local candidates = H.lsp_completion_response_items_to_complete_items(all_items)
 
@@ -651,6 +653,10 @@ MiniCompletion.get_lsp_capabilities = function(opts)
         },
       },
       -- https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#signatureHelpClientCapabilities
+      -- if H.info_is_disabled() then return end
+
+
+
       signatureHelp = {
         dynamicRegistration = false,
         signatureInformation = {
@@ -763,15 +769,19 @@ H.setup_config = function(config)
   H.check_type('window.info.height', config.window.info.height, 'number')
   H.check_type('window.info.width', config.window.info.width, 'number')
   if not is_string_or_array(config.window.info.border or 'single') then
-    H.error('`config.window.info.border` should be either string or array, not ' .. type(config.window.info.border))
+    H.error('`config.window.info.border` should be either string or array, not ' ..
+      type(config.window.info.border))
   end
+  H.check_type('window.info.disable', config.window.info.disable, 'boolean')
   H.check_type('window.signature.height', config.window.signature.height, 'number')
   H.check_type('window.signature.width', config.window.signature.width, 'number')
   if not is_string_or_array(config.window.signature.border or 'single') then
     H.error(
-      '`config.window.signature.border` should be either string or array, not ' .. type(config.window.signature.border)
+      '`config.window.signature.border` should be either string or array, not ' ..
+      type(config.window.signature.border)
     )
   end
+  H.check_type('window.signature.disable', config.window.signature.disable, 'boolean')
 
   return config
 end
@@ -835,6 +845,8 @@ H.create_default_hl = function()
 end
 
 H.is_disabled = function() return vim.g.minicompletion_disable == true or vim.b.minicompletion_disable == true end
+H.is_info_disabled = function() return H.get_config().window.info.disable == true end
+H.is_signature_disabled = function() return H.get_config().window.signature.disable == true end
 
 H.get_config = function(config)
   return vim.tbl_deep_extend('force', MiniCompletion.config, vim.b.minicompletion_config or {}, config or {})
@@ -889,7 +901,7 @@ H.auto_completion = function()
   -- Set completion context with information about how it was triggered
   -- Prefer manual `TriggerCharacter` over automated `...ForIncomplete...`.
   local trigger_kind_name = is_trigger and 'TriggerCharacter'
-    or (is_incomplete and 'TriggerForIncompleteCompletions' or 'Invoked')
+      or (is_incomplete and 'TriggerForIncompleteCompletions' or 'Invoked')
   local trigger_kind = vim.lsp.protocol.CompletionTriggerKind[trigger_kind_name]
   local trigger_char = trigger_kind_name == 'TriggerCharacter' and vim.v.char or nil
   H.completion.lsp.context = { triggerKind = trigger_kind, triggerCharacter = trigger_char }
@@ -904,6 +916,7 @@ end
 
 H.auto_info = function()
   if H.is_disabled() then return end
+  if H.is_info_disabled() then return end
 
   -- Stop current LSP request that tries to get already not current data
   H.cancel_lsp({ H.info })
@@ -928,7 +941,8 @@ H.auto_info = function()
   -- Mark visually that currently shown content will be outdated for a while
   local win_id = H.info.win_id
   if H.is_valid_win(win_id) and delay > 0 then
-    vim.wo[win_id].winhighlight = vim.wo[win_id].winhighlight .. ',FloatBorder:MiniCompletionInfoBorderOutdated'
+    vim.wo[win_id].winhighlight = vim.wo[win_id].winhighlight ..
+        ',FloatBorder:MiniCompletionInfoBorderOutdated'
   end
   local cur_info_id = H.info.id
   H.info.timer:start(delay, 0, function() H.show_info_window(cur_info_id) end)
@@ -936,6 +950,7 @@ end
 
 H.auto_signature = function()
   if H.is_disabled() then return end
+  if H.is_signature_disabled() then return end
 
   H.signature.timer:stop()
   if not H.has_lsp_clients('signatureHelpProvider') then return end
@@ -985,7 +1000,7 @@ H.trigger_twostep = function()
   -- Because of asynchronous id update and this function call (called after
   -- delay), these still match.
   local allow_trigger = (vim.fn.mode() == 'i')
-    and (H.completion.force or (H.completion.text_changed_id == H.text_changed_id))
+      and (H.completion.force or (H.completion.text_changed_id == H.text_changed_id))
   if not allow_trigger then return end
 
   if H.has_lsp_clients('completionProvider') and H.has_lsp_completion() then
@@ -1246,12 +1261,14 @@ H.lsp_completion_response_items_to_complete_items = function(items)
     -- Otherwise it will "eat" the next typed non-keyword character.
     -- Account for tabs and newline to allow `snippet_insert` to deal with
     -- reindenting and tab expansion.
-    local has_snippet_features = (word:find('[^\\]%${?%w') or word:find('^%${?%w') or word:find('[\n\t]')) ~= nil
+    local has_snippet_features = (word:find('[^\\]%${?%w') or word:find('^%${?%w') or word:find('[\n\t]')) ~=
+        nil
     local needs_snippet_insert = (is_snippet_kind or is_snippet_format) and has_snippet_features
 
     local details = item.labelDetails or {}
     -- NOTE: Using `table.concat({}, ' ')` would be cleaner but less performant
-    local snip, detail, desc = needs_snippet_insert and 'S' or '', details.detail or '', details.description or ''
+    local snip, detail, desc = needs_snippet_insert and 'S' or '', details.detail or '',
+        details.description or ''
     local pad = (snip ~= '' and detail ~= '') and ' ' or ''
     local label_detail = snip .. pad .. detail
     pad = (label_detail ~= '' and desc ~= '') and ' ' or ''
@@ -1287,9 +1304,11 @@ H.make_add_abbr_hlgroup = function()
     item.abbr_hlgroup = item.abbr_hlgroup or (is_deprecated and 'MiniCompletionDeprecated' or nil)
   end
 end
-if vim.fn.has('nvim-0.11') == 0 then H.make_add_abbr_hlgroup = function()
-  return function() end
-end end
+if vim.fn.has('nvim-0.11') == 0 then
+  H.make_add_abbr_hlgroup = function()
+    return function() end
+  end
+end
 
 H.make_add_kind_hlgroup = function()
   -- Account for possible effect of `MiniIcons.tweak_lsp_kind()` which modifies
@@ -1368,7 +1387,8 @@ H.make_lsp_extra_actions = function(lsp_data)
     pcall(vim.api.nvim_buf_set_text, 0, from[1] - 1, from[2], to[1] - 1, to[2], { prefix })
     to = { from[1], from[2] + init_base.length }
     local prefix_extmark_opts = { end_row = to[1] - 1, end_col = to[2] }
-    local prefix_extmark_id = vim.api.nvim_buf_set_extmark(0, H.ns_id, from[1] - 1, from[2], prefix_extmark_opts)
+    local prefix_extmark_id = vim.api.nvim_buf_set_extmark(0, H.ns_id, from[1] - 1, from[2],
+      prefix_extmark_opts)
 
     -- Possibly adjust tracked range to come from LSP item. Clamp to existing
     -- text state because some LSP servers update `textEdit` during resolve
@@ -1830,7 +1850,8 @@ H.ensure_action_window = function(window_kind, opts)
   vim.wo[win_id].foldenable = false
   vim.wo[win_id].foldmethod = 'manual'
   vim.wo[win_id].linebreak = true
-  vim.wo[win_id].winhighlight = vim.wo[win_id].winhighlight:gsub(',FloatBorder:MiniCompletionInfoBorderOutdated', '')
+  vim.wo[win_id].winhighlight = vim.wo[win_id].winhighlight:gsub(',FloatBorder:MiniCompletionInfoBorderOutdated',
+    '')
   vim.wo[win_id].wrap = true
 
   local event = 'MiniCompletionWindow' .. (is_shown and 'Update' or 'Open')
@@ -1999,7 +2020,8 @@ H.normalize_item_doc = function(lsp_item, fallback_info)
   detail, doc = detail or '', type(doc) == 'table' and (doc.value or '') or (doc or '')
   -- Wrap details in language's code block to (usually) improve highlighting
   -- This approach seems to work in 'hrsh7th/nvim-cmp'
-  detail = (H.is_whitespace(detail) or doc:find(detail, 1, true) ~= nil) and '' or (H.wrap_in_codeblock(detail) .. '\n')
+  detail = (H.is_whitespace(detail) or doc:find(detail, 1, true) ~= nil) and '' or
+      (H.wrap_in_codeblock(detail) .. '\n')
   local text = detail .. doc
 
   -- Ensure consistent line separators
@@ -2070,5 +2092,4 @@ if vim.fn.has('nvim-0.11') == 0 then
     return ok and function() pcall(client.cancel_request, request_id) end or function() end
   end
 end
-
 return MiniCompletion
